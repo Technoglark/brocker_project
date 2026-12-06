@@ -91,6 +91,9 @@ def json_records(path):
                 pos += 1
             row += 1
             source = Source("C", path.name, row, text[start:end])
+            if not isinstance(fill, dict):
+                yield source, None
+                continue
             yield source, (fill.get("executed_at"), order.get("symbol"), order.get("side"),
                            fill.get("quantity"), fill.get("price"), order.get("currency"),
                            fill.get("fee"))
@@ -168,5 +171,5 @@ def load_trades(directory: Path) -> tuple[list[Trade], list[Anomaly]]:
                 continue
             times.append(trade.executed_at_utc)
             trades.append(trade)
-    trades.sort(key=lambda t: (t.executed_at_utc, t.source.trade_id))
+    trades.sort(key=lambda t: (t.executed_at_utc.replace(microsecond=0), t.source.trade_id))
     return trades, anomalies

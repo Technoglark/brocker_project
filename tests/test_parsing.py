@@ -43,3 +43,39 @@ class BrokerParsingTests(unittest.TestCase):
         self.assertEqual(trades[0].executed_at_utc.isoformat(), "2026-05-04T22:40:01+00:00")
         self.assertEqual([(a.source.trade_id, a.reason, a.source.raw) for a in anomalies],
                          [("C-2", "duplicate", fill(0)), ("C-3", "duplicate", fill(2))])
+
+    def test_invalid_values_preserve_source_and_reason(self):
+        cases = [
+            ("31.02.2026;ABC;Buy;1;2;EUR;", "bad_date"),
+            ("01.04.2026;;Buy;1;2;EUR;", "missing_ticker"),
+            ("01.04.2026;ABC;hold;1;2;EUR;", "bad_side"),
+            ("01.04.2026;ABC;Buy;1;2;XYZ;", "unknown_currency"),
+            ("01.04.2026;ABC;Buy;1O;2;EUR;", "unparseable_number"),
+            ("01.04.2026;ABC;Buy;0;2;EUR;", "non_positive_quantity"),
+            ("01.04.2026;ABC;Buy;1;-2;EUR;", "non_positive_price"),
+        ]
+        with self.b.open("a") as stream:
+            for raw, _ in cases:
+                stream.write(raw + "\n")
+        trades, anomalies = load_trades(self.data)
+        self.assertEqual(trades, [])
+        self.assertEqual([(a.source.raw, a.reason) for a in anomalies], cases)
+
+    def test_ledger_ties_use_string_ids_after_formatting_to_seconds(self):
+        fills = ['{"executed_at":"2026-04-01T10:00:00.%dZ","quantity":"%d","price":2}'
+                 % (10 - i, i) for i in range(1, 11)]
+        self.c.write_text('{"orders":[{"symbol":"ABC","side":"buy","currency":"USD","fills":['
+                          + ','.join(fills) + ']}]}')
+        trades, anomalies = load_trades(self.data)
+        self.assertEqual(anomalies, [])
+        self.assertEqual([t.source.trade_id for t in trades],
+                         sorted(f"C-{i}" for i in range(1, 11)))
+
+    def test_malformed_fill_does_not_hide_the_following_trade(self):
+        self.c.write_text('{"orders":[{"symbol":"ABC","side":"buy","currency":"USD",'
+                          '"fills":[null,{"executed_at":"2026-04-01T10:00:00Z",'
+                          '"quantity":"1","price":2}]}]}')
+        trades, anomalies = load_trades(self.data)
+        self.assertEqual([t.source.trade_id for t in trades], ["C-2"])
+        self.assertEqual([(a.source.trade_id, a.source.raw, a.reason) for a in anomalies],
+                         [("C-1", "null", "unparseable_number")])
